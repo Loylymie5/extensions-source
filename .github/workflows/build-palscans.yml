@@ -27,11 +27,11 @@ jobs:
           python3 - <<'PY'
           import zlib, struct, os
           def png(size, rgb):
-              raw = b''.join(b'\x00' + bytes(rgb) * size for _ in range(size))
+              raw = b''.join(b'\\x00' + bytes(rgb) * size for _ in range(size))
               def chunk(t, d):
                   c = struct.pack('>I', len(d)) + t + d
                   return c + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
-              return (b'\x89PNG\r\n\x1a\n'
+              return (b'\\x89PNG\\r\\n\\x1a\\n'
                       + chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 2, 0, 0, 0))
                       + chunk(b'IDAT', zlib.compress(raw))
                       + chunk(b'IEND', b''))
@@ -50,10 +50,10 @@ jobs:
       - name: Collect output
         run: |
           mkdir -p out
-          find . -type f \( -name "*.apk" -o -name "*.jar" \) \
-            -newer tasks.txt \
-            -not -path "./.git/*" -not -path "./out/*" -not -path "*/gradle/wrapper/*" \
-            -print -exec cp {} out/ \;
+          find src/en/palscans/build/outputs -type f \\( -name "*.apk" -o -name "*.jar" \\) \\
+            -not -path "*/gradle/wrapper/*" \\
+            -print -exec cp {} out/ \\
+          test -n "$(find out -maxdepth 1 -type f -print -quit)"
           ls -la out
 
       - uses: actions/upload-artifact@v4
