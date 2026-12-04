@@ -8,7 +8,8 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.ParsedHttpSource
-import eu.kanade.tachiyomi.util.asJsoup
+import keiyoushi.annotation.Source
+import keiyoushi.utils.asJsoup
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
@@ -22,11 +23,9 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
-class PALScans : ParsedHttpSource() {
+@Source
+abstract class PALScans : ParsedHttpSource() {
 
-    override val name = "PALScans"
-    override val baseUrl = "https://palscans.org"
-    override val lang = "en"
     override val supportsLatest = true
 
     override val client: OkHttpClient = network.cloudflareClient.newBuilder()
@@ -34,7 +33,7 @@ class PALScans : ParsedHttpSource() {
         .build()
 
     override fun headersBuilder(): Headers.Builder = super.headersBuilder()
-        .add("Referer", "$baseUrl/")
+        .add("Referer", "https://palscans.org/")
 
     private val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     private val dateRegex = Regex("""\d{4}-\d{2}-\d{2}""")
