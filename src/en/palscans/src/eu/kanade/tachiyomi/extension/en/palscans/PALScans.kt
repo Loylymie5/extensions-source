@@ -243,16 +243,18 @@ abstract class PALScans : KeiSource() {
     }
 
     private val pageImageUrlRegex = Regex(
-        """(?:https?:)?//img\.palscans\.org/pages/[^\s"'<>\\]+?\.webp(?:\?[^"'\s<>\\]*)?""",
+        """(?:https?:)?//(?:img\.palscans\.org/pages/|palscans\.org/credit/)[^\s"'<>\\]+?\.(?:webp|avif|jpe?g|png)(?:\?[^"'\s<>\\]*)?""",
         RegexOption.IGNORE_CASE,
     )
 
     private fun normalizePageImageUrl(value: String): String? {
         val cleaned = value
             .trim()
-            .trim('"', '(', ')')
+            .trim('"', '\'', '(', ')')
             .replace("&amp;", "&")
             .replace("\\/", "/")
+            .substringBefore(',')
+            .substringBefore(' ')
         val match = pageImageUrlRegex.find(cleaned)?.value ?: return null
         return when {
             match.startsWith("//") -> "https:$match"
@@ -261,41 +263,59 @@ abstract class PALScans : KeiSource() {
         }
     }
 
+    private fun readerImageUrl(figure: Element): String? {
+        val image = figure.selectFirst("img")
+        val source = figure.selectFirst("source")
+        val candidates = listOf(
+            image?.attr("src"),
+            image?.attr("data-src"),
+            image?.attr("data-lazy-src"),
+            image?.attr("data-original"),
+            source?.attr("srcset"),
+            source?.attr("data-srcset"),
+        )
+        return candidates.firstNotNullOfOrNull { candidate ->
+            candidate?.takeIf { it.isNotBlank() }?.let(::normalizePageImageUrl)
+        }
+    }
+
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         val document = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
 
-        // Next.js keeps the complete reader page array in its React Flight
-        // scripts. The visible DOM only mounts a small number of pages.
-        val htmlSources = buildList {
-            document.select("script").forEach { script ->
-                add(script.data())
-                add(script.html())
+        // PALScans renders one figure per reader page. The credit page is a
+        // real page in the sequence too, and must not be filtered out.
+        val readerFigures = document.select("#reader-root figure[data-page]")
+        if (readerFigures.isNotEmpty()) {
+            val orderedFigures = readerFigures.sortedBy {
+                it.attr("data-page").toIntOrNull() ?: Int.MAX_VALUE
             }
-            add(document.html())
-        }
-
-        // Each page has several width variants. Keep one URL per original
-        // page, choosing the largest available variant and preserving order.
-        val bestImageByPage = linkedMapOf<String, Pair<Int, String>>()
-
-        htmlSources.forEach { source ->
-            pageImageUrlRegex.findAll(source).forEach { match ->
-                val url = normalizePageImageUrl(match.value)
-                if (url != null) {
-                    val path = url.substringBefore('?')
-                    val width = sizeRegex.find(path)?.groupValues?.get(1)?.toIntOrNull() ?: Int.MAX_VALUE
-                    val pageKey = path.replace(sizeRegex, ".webp")
-                    val existing = bestImageByPage[pageKey]
-                    if (existing == null || width > existing.first) {
-                        bestImageByPage[pageKey] = width to url
-                    }
-                }
+            val pages = orderedFigures.mapNotNull { figure ->
+                readerImageUrl(figure)
+            }.distinct()
+            if (pages.isNotEmpty()) {
+                return pages.mapIndexed { index, url -> Page(index, imageUrl = url) }
             }
         }
 
-        return bestImageByPage.values.mapIndexed { index, (_, url) ->
-            Page(index, imageUrl = url)
+        // Fallback for older PALScans layouts without figure[data-page].
+        val imageUrls = linkedSetOf<String>()
+        document.select("img, source").forEach { element ->
+            listOf(
+                "src",
+                "data-src",
+                "data-lazy-src",
+                "data-original",
+                "srcset",
+                "data-srcset",
+            ).forEach { attribute ->
+                normalizePageImageUrl(element.attr(attribute))?.let(imageUrls::add)
+            }
         }
+        pageImageUrlRegex.findAll(document.html()).forEach { match ->
+            normalizePageImageUrl(match.value)?.let(imageUrls::add)
+        }
+
+        return imageUrls.mapIndexed { index, url -> Page(index, imageUrl = url) }
     }
 
     override fun getChapterUrl(chapter: SChapter): String = "$baseUrl${chapter.url}"
