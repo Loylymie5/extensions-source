@@ -28,7 +28,6 @@ import kotlinx.serialization.json.JsonElement
 
 @Source
 abstract class PALScans : KeiSource() {
-    // Temporary reader endpoint inspection trigger.
 
     override fun OkHttpClient.Builder.configureClient(): OkHttpClient.Builder =
         addInterceptor { chain -> maxQualityInterceptor(chain) }
