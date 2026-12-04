@@ -57,8 +57,14 @@ jobs:
       - name: Collect output
         run: |
           mkdir -p out
-          find src/en/palscans/build -type f \( -name "*.apk" -o -name "*.jar" \) -print -exec cp {} out/ \;
+          find . -type f \( -name "*.apk" -o -name "*.jar" \) \
+            -newer tasks.txt \
+            -not -path "./.git/*" -not -path "./out/*" -not -path "*/gradle/wrapper/*" \
+            -print -exec cp {} out/ \;
+          echo "--- files in out ---"
           ls -la out
+          echo "--- palscans anywhere ---"
+          find . -ipath "*palscans*" \( -name "*.apk" -o -name "*.jar" \) -not -path "./.git/*" | head -20
 
       - uses: actions/upload-artifact@v4
         with:
