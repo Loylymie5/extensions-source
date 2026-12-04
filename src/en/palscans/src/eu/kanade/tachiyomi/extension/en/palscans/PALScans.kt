@@ -267,11 +267,11 @@ abstract class PALScans : KeiSource() {
         // Next.js keeps the complete reader page array in its React Flight
         // scripts. The visible DOM only mounts a small number of pages.
         val htmlSources = buildList {
-            add(document.html())
             document.select("script").forEach { script ->
                 add(script.data())
                 add(script.html())
             }
+            add(document.html())
         }
 
         // Each page has several width variants. Keep one URL per original
