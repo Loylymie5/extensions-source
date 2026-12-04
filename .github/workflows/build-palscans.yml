@@ -1,6 +1,12 @@
 name: Build PALScans
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/en/palscans/**'
+      - '.github/workflows/build-palscans.yml'
   workflow_dispatch:
 
 jobs:
