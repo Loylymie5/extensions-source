@@ -38,6 +38,20 @@ jobs:
               )
           PY
 
+      - name: Diagnose PALScans reader data
+        run: |
+          python3 - <<'PY'
+          import re, urllib.request
+          u='https://palscans.org/series/one-piece/chapter-1201'
+          req=urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0'})
+          h=urllib.request.urlopen(req,timeout=30).read().decode('utf-8','replace')
+          print('HTML_LEN',len(h))
+          print('SCRIPT_TAGS')
+          for x in re.findall(r'<script[^>]*>',h,re.I): print(x[:1000])
+          print('IMAGE_REFS')
+          for x in re.findall(r'.{0,120}(?:img\\.palscans|/pages/|pageCount|totalPages|chapter_id|chapterId|reader).{0,200}',h,re.I): print(x[:500])
+          PY
+
       - name: Format PALScans
         run: ./gradlew :src:en:palscans:spotlessApply --console=plain
 
