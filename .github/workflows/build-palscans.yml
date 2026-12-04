@@ -35,29 +35,33 @@ jobs:
               open(p + '/ic_launcher.png', 'wb').write(png(s, (123, 77, 255)))
           PY
 
-      - name: List available tasks
-        run: ./gradlew :src:en:palscans:tasks --all | grep -i -E "assemble|apk|bundle" || true
+      - name: Discover tasks
+        run: |
+          ./gradlew projects 2>&1 | grep -i pals || echo "PROJECT NOT FOUND"
+          ./gradlew :src:en:palscans:tasks --all > tasks.txt 2>&1 || true
+          cat tasks.txt
 
-      - name: Build APK
-        run: ./gradlew :src:en:palscans:assembleDebug || ./gradlew :src:en:palscans:assembleRelease
+      - name: Build
+        run: |
+          for t in assembleRelease assembleDebug; do
+            if grep -qE "^$t " tasks.txt; then
+              ./gradlew :src:en:palscans:$t && exit 0
+            fi
+          done
+          echo "No assemble task, trying packaging tasks"
+          for t in $(grep -oE "^[A-Za-z]*([Jj]ar|[Ss]ign)[A-Za-z]*" tasks.txt | sort -u); do
+            echo "Running $t"
+            ./gradlew :src:en:palscans:$t || true
+          done
 
-      - name: Sign APK
+      - name: Collect output
         run: |
           mkdir -p out
-          keytool -genkeypair -keystore ks.jks -storepass android -keypass android \
-            -alias key -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=palscans"
-          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          find . -name "*.apk" -path "*palscans*" -not -path "./out/*" | while read f; do
-            echo "Found: $f"
-            "$BT/zipalign" -f -p 4 "$f" "out/aligned.apk"
-            "$BT/apksigner" sign --ks ks.jks --ks-pass pass:android --key-pass pass:android \
-              --out "out/palscans-$(basename "$f")" "out/aligned.apk"
-          done
-          rm -f out/aligned.apk
+          find src/en/palscans/build -type f \( -name "*.apk" -o -name "*.jar" \) -print -exec cp {} out/ \;
           ls -la out
 
       - uses: actions/upload-artifact@v4
         with:
-          name: palscans-apk
-          path: out/*.apk
+          name: palscans-output
+          path: out/*
           if-no-files-found: error
