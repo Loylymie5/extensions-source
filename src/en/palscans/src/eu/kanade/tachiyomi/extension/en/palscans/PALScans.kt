@@ -263,32 +263,37 @@ abstract class PALScans : KeiSource() {
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         val document = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
-        val imageUrls = linkedSetOf<String>()
 
-        // PALScans lazy-loads reader pages. Later pages can be in data attributes
-        // or embedded JSON instead of img[src], so inspect both the DOM and HTML.
-        document.select("img, source").forEach { element ->
-            listOf(
-                "src",
-                "data-src",
-                "data-lazy-src",
-                "data-original",
-                "data-url",
-                "srcset",
-                "data-srcset",
-                "data-lazy-srcset",
-            ).forEach { attribute ->
-                pageImageUrlRegex.findAll(element.attr(attribute)).forEach { match ->
-                    normalizePageImageUrl(match.value)?.let(imageUrls::add)
+        // Next.js keeps the complete reader page array in its React Flight
+        // scripts. The visible DOM only mounts a small number of pages.
+        val htmlSources = buildList {
+            add(document.html())
+            document.select("script").forEach { script ->
+                add(script.data())
+                add(script.html())
+            }
+        }
+
+        // Each page has several width variants. Keep one URL per original
+        // page, choosing the largest available variant and preserving order.
+        val bestImageByPage = linkedMapOf<String, Pair<Int, String>>()
+
+        htmlSources.forEach { source ->
+            pageImageUrlRegex.findAll(source).forEach { match ->
+                val url = normalizePageImageUrl(match.value) ?: return@forEach
+                val path = url.substringBefore('?')
+                val width = sizeRegex.find(path)?.groupValues?.get(1)?.toIntOrNull() ?: Int.MAX_VALUE
+                val pageKey = path.replace(sizeRegex, ".webp")
+                val existing = bestImageByPage[pageKey]
+                if (existing == null || width > existing.first) {
+                    bestImageByPage[pageKey] = width to url
                 }
             }
         }
 
-        pageImageUrlRegex.findAll(document.html()).forEach { match ->
-            normalizePageImageUrl(match.value)?.let(imageUrls::add)
+        return bestImageByPage.values.mapIndexed { index, (_, url) ->
+            Page(index, imageUrl = url)
         }
-
-        return imageUrls.mapIndexed { index, url -> Page(index, imageUrl = url) }
     }
 
     override fun getChapterUrl(chapter: SChapter): String = "$baseUrl${chapter.url}"
