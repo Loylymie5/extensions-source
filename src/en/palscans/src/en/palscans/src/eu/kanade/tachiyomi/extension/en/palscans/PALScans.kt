@@ -164,14 +164,15 @@ abstract class PALScans : KeiSource() {
     ): SMangaUpdate {
         val document = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
         return SMangaUpdate(
-            manga = mangaDetailsParse(document),
+            manga = mangaDetailsParse(document, manga.url),
             chapters = chapterListParse(document),
         )
     }
 
     override fun getMangaUrl(manga: SManga): String = "$baseUrl${manga.url}"
 
-    private fun mangaDetailsParse(document: Document): SManga = SManga.create().apply {
+    private fun mangaDetailsParse(document: Document, mangaUrl: String): SManga = SManga.create().apply {
+        url = mangaUrl
         val h1 = document.selectFirst("h1") ?: error("PALScans manga title was missing")
         title = h1.text()
         thumbnail_url = document.selectFirst("""img[alt$=" cover"]""")?.absUrl("src")
