@@ -24,6 +24,7 @@ import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.serialization.json.JsonElement
 
 @Source
 abstract class PALScans : KeiSource() {
@@ -103,7 +104,7 @@ abstract class PALScans : KeiSource() {
         arrayOf("", "popular", "rating", "newest", "title"),
     )
 
-    override fun getFilterList() = FilterList(TypeFilter(), StatusFilter(), SortFilter())
+    override fun getFilterList(data: JsonElement?) = FilterList(TypeFilter(), StatusFilter(), SortFilter())
 
     private fun browseUrl(page: Int, sort: String, type: String, status: String, query: String): HttpUrl =
         "$baseUrl/browse".toHttpUrl().newBuilder().apply {
