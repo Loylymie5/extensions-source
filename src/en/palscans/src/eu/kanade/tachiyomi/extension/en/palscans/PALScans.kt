@@ -280,13 +280,15 @@ abstract class PALScans : KeiSource() {
 
         htmlSources.forEach { source ->
             pageImageUrlRegex.findAll(source).forEach { match ->
-                val url = normalizePageImageUrl(match.value) ?: return@forEach
-                val path = url.substringBefore('?')
-                val width = sizeRegex.find(path)?.groupValues?.get(1)?.toIntOrNull() ?: Int.MAX_VALUE
-                val pageKey = path.replace(sizeRegex, ".webp")
-                val existing = bestImageByPage[pageKey]
-                if (existing == null || width > existing.first) {
-                    bestImageByPage[pageKey] = width to url
+                val url = normalizePageImageUrl(match.value)
+                if (url != null) {
+                    val path = url.substringBefore('?')
+                    val width = sizeRegex.find(path)?.groupValues?.get(1)?.toIntOrNull() ?: Int.MAX_VALUE
+                    val pageKey = path.replace(sizeRegex, ".webp")
+                    val existing = bestImageByPage[pageKey]
+                    if (existing == null || width > existing.first) {
+                        bestImageByPage[pageKey] = width to url
+                    }
                 }
             }
         }
