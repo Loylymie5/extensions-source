@@ -50,14 +50,16 @@ abstract class PALScans : KeiSource() {
             ?: return chain.proceed(request)
         val kind = if (path.startsWith("/pages/")) "pages" else "covers"
 
-        val known = workingVariant[kind]
-        val toTry = when {
-            known == null -> listOf(0) + (if (kind == "pages") pageSizes else coverSizes).filter { it > current }
-            known == -1 -> emptyList()
-            else -> listOf(known)
-        }
+        val sizes = if (kind == "pages") pageSizes else coverSizes
+        val cached = workingVariant[kind]
+        val candidates = buildList {
+            if (cached != null) add(cached)
+            add(0)
+            sizes.filter { it > current }.forEach(::add)
+            add(current)
+        }.distinct()
 
-        for (variant in toTry) {
+        for (variant in candidates) {
             val newPath = if (variant == 0) {
                 path.replace(sizeRegex, ".webp")
             } else {
@@ -76,8 +78,8 @@ abstract class PALScans : KeiSource() {
                 }
                 response.close()
             }
+            if (variant == cached) workingVariant.remove(kind)
         }
-        if (known == null) workingVariant[kind] = -1
         return chain.proceed(request)
     }
 
@@ -177,8 +179,22 @@ abstract class PALScans : KeiSource() {
         title = h1.text()
         thumbnail_url = document.selectFirst("""img[alt$=" cover"]""")?.absUrl("src")
 
-        description = document.select("p").maxByOrNull { it.text().length }?.text()?.takeIf { it.length > 40 }
-            ?: document.selectFirst("meta[property=og:description]")?.attr("content")
+        val descriptionCandidates = document.select("p, [class*=description], [class*=synopsis]")
+            .map { it.text().replace(Regex("\\s+"), " ").trim() }
+            .filter { candidate ->
+                candidate.length in 80..3000 &&
+                    !candidate.contains(
+                        Regex(
+                            "Author\\s+Artist|Alternative titles|Two different things|Keep on this device|Save the files|Keep offline|Save \\.cbz",
+                            RegexOption.IGNORE_CASE,
+                        ),
+                    )
+            }
+            .distinct()
+        description = descriptionCandidates.maxByOrNull { candidate ->
+            (if (candidate.contains("Source:", ignoreCase = true)) 10_000 else 0) +
+                minOf(candidate.length, 2_000)
+        } ?: document.selectFirst("meta[property=og:description]")?.attr("content")
 
         val body = document.body().text()
         val start = body.indexOf(title).coerceAtLeast(0)
