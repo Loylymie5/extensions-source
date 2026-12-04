@@ -243,16 +243,16 @@ abstract class PALScans : KeiSource() {
     }
 
     private val pageImageUrlRegex = Regex(
-        """(?:https?:)?//img\\.palscans\\.org/pages/[^\\s"'<>\\\\]+?\\.webp(?:\\?[^"'\\s<>\\\\]*)?""",
+        """(?:https?:)?//img\.palscans\.org/pages/[^\s"'<>\\]+?\.webp(?:\?[^"'\s<>\\]*)?""",
         RegexOption.IGNORE_CASE,
     )
 
     private fun normalizePageImageUrl(value: String): String? {
         val cleaned = value
             .trim()
-            .trim('\\'', '"', '(', ')')
+            .trim('"', '(', ')')
             .replace("&amp;", "&")
-            .replace("\\\\/", "/")
+            .replace("\\/", "/")
         val match = pageImageUrlRegex.find(cleaned)?.value ?: return null
         return when {
             match.startsWith("//") -> "https:$match"
@@ -265,9 +265,8 @@ abstract class PALScans : KeiSource() {
         val document = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
         val imageUrls = linkedSetOf<String>()
 
-        // PALScans lazy-loads the reader. Depending on the response/cache state,
-        // later pages may be stored in data attributes or embedded page JSON,
-        // rather than in img[src]. Scan all relevant attributes and the raw HTML.
+        // PALScans lazy-loads reader pages. Later pages can be in data attributes
+        // or embedded JSON instead of img[src], so inspect both the DOM and HTML.
         document.select("img, source").forEach { element ->
             listOf(
                 "src",
