@@ -35,6 +35,9 @@ jobs:
               open(p + '/ic_launcher.png', 'wb').write(png(s, (123, 77, 255)))
           PY
 
+      - name: Format PALScans
+        run: ./gradlew :src:en:palscans:spotlessApply --console=plain
+
       - name: Build PALScans
         run: ./gradlew :src:en:palscans:assembleRelease --console=plain
 
