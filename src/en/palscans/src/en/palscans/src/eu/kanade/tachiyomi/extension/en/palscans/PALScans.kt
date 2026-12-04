@@ -168,7 +168,7 @@ abstract class PALScans : KeiSource() {
         )
     }
 
-    override fun getMangaUrl(manga: SManga): String = "$baseUrl\${manga.url}"
+    override fun getMangaUrl(manga: SManga): String = "$baseUrl${manga.url}"
 
     private fun mangaDetailsParse(document: Document): SManga = SManga.create().apply {
         val h1 = document.selectFirst("h1") ?: error("PALScans manga title was missing")
@@ -231,5 +231,5 @@ abstract class PALScans : KeiSource() {
             .distinct()
             .mapIndexed { index, url -> Page(index, imageUrl = url) }
 
-    override fun getChapterUrl(chapter: SChapter): String = "$baseUrl\${chapter.url}"
+    override fun getChapterUrl(chapter: SChapter): String = "$baseUrl${chapter.url}"
 }
