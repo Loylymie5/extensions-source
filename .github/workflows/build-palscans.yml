@@ -38,32 +38,6 @@ jobs:
               )
           PY
 
-      - name: Inspect PALScans reader assets (temporary)
-        run: |
-          python3 - <<'PY'
-          import re, urllib.request
-          page = "https://palscans.org/series/one-piece/chapter-1201"
-          req = urllib.request.Request(page, headers={"User-Agent": "Mozilla/5.0"})
-          html = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "replace")
-          print("HTML_LENGTH", len(html))
-          print("PAGE_COUNT_MARKERS", re.findall(r".{0,80}(?:19 pages|/ 19|pageCount|totalPages).{0,120}", html, re.I)[:12])
-          scripts = re.findall(r"<script[^>]+src=[\\\"']([^\\\"']+)", html, re.I)
-          print("SCRIPT_URLS", scripts)
-          for src in scripts:
-              url = src if src.startswith("http") else "https://palscans.org" + (src if src.startswith("/") else "/" + src)
-              try:
-                  req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-                  js = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "replace")
-                  print("JS_FILE", url, "LENGTH", len(js))
-                  for match in re.finditer(r".{0,100}(?:api/|/api|pages|chapter|reader|pageCount|totalPages).{0,180}", js, re.I):
-                      print("JS_MATCH", re.sub(r"\\s+", " ", match.group(0))[:300])
-              except Exception as e:
-                  print("JS_ERROR", url, repr(e))
-          print("HTML_READER_MATCHES")
-          for match in re.finditer(r".{0,100}(?:api/|/api|pages|chapter|reader|pageCount|totalPages).{0,180}", html, re.I):
-              print("HTML_MATCH", re.sub(r"\\s+", " ", match.group(0))[:300])
-          PY
-
       - name: Format PALScans
         run: ./gradlew :src:en:palscans:spotlessApply --console=plain
 
