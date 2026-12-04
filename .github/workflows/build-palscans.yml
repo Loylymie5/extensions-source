@@ -22,23 +22,20 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Generate placeholder icons
+      - name: Generate PALScans launcher icon densities
         run: |
+          python3 -m pip install --quiet Pillow
           python3 - <<'PY'
-          import zlib, struct, os
-          def png(size, rgb):
-              raw = b''.join(b'\x00' + bytes(rgb) * size for _ in range(size))
-              def chunk(t, d):
-                  c = struct.pack('>I', len(d)) + t + d
-                  return c + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
-              return (b'\x89PNG\r\n\x1a\n'
-                      + chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 2, 0, 0, 0))
-                      + chunk(b'IDAT', zlib.compress(raw))
-                      + chunk(b'IEND', b''))
-          for d, s in [('mdpi', 48), ('hdpi', 72), ('xhdpi', 96), ('xxhdpi', 144), ('xxxhdpi', 192)]:
-              p = f'src/en/palscans/res/mipmap-{d}'
-              os.makedirs(p, exist_ok=True)
-              open(p + '/ic_launcher.png', 'wb').write(png(s, (123, 77, 255)))
+          from PIL import Image
+          import os
+          source = "src/en/palscans/res/mipmap-xxxhdpi/ic_launcher.png"
+          image = Image.open(source).convert("RGBA")
+          for density, size in [("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)]:
+              directory = f"src/en/palscans/res/mipmap-{density}"
+              os.makedirs(directory, exist_ok=True)
+              image.resize((size, size), Image.Resampling.LANCZOS).save(
+                  f"{directory}/ic_launcher.png", optimize=True
+              )
           PY
 
       - name: Format PALScans
