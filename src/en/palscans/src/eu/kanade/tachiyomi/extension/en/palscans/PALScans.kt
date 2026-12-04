@@ -207,12 +207,13 @@ abstract class PALScans : KeiSource() {
             else -> SManga.UNKNOWN
         }
 
-        val text = document.body().wholeText()
-        fun field(label: String): String? =
-            Regex("""$label\s*:?\s*([^\n]+)""").find(text)?.groupValues?.get(1)?.trim()
-                ?.takeIf { it.isNotBlank() && !it.startsWith("Artist") && !it.startsWith("Released") }
-        author = field("Author")
-        artist = field("Artist")
+        // PALScans links each credit name to its person-filtered catalogue.
+        // Read only those linked names, never the surrounding metadata text.
+        val creditedPeople = document.select("a[href*='person=']")
+            .map { it.text().replace(Regex("\\s+"), " ").trim() }
+            .filter { it.isNotBlank() }
+        author = creditedPeople.getOrNull(0)
+        artist = creditedPeople.getOrNull(1)
 
         genre = document.select("""a[href^="/genres/"], a[href*="genre="]""")
             .map { it.text() }.filter { it.isNotBlank() }.distinct()
