@@ -35,10 +35,29 @@ jobs:
               open(p + '/ic_launcher.png', 'wb').write(png(s, (123, 77, 255)))
           PY
 
+      - name: List available tasks
+        run: ./gradlew :src:en:palscans:tasks --all | grep -i -E "assemble|apk|bundle" || true
+
       - name: Build APK
-        run: ./gradlew :src:en:palscans:assembleDebug
+        run: ./gradlew :src:en:palscans:assembleDebug || ./gradlew :src:en:palscans:assembleRelease
+
+      - name: Sign APK
+        run: |
+          mkdir -p out
+          keytool -genkeypair -keystore ks.jks -storepass android -keypass android \
+            -alias key -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=palscans"
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          find . -name "*.apk" -path "*palscans*" -not -path "./out/*" | while read f; do
+            echo "Found: $f"
+            "$BT/zipalign" -f -p 4 "$f" "out/aligned.apk"
+            "$BT/apksigner" sign --ks ks.jks --ks-pass pass:android --key-pass pass:android \
+              --out "out/palscans-$(basename "$f")" "out/aligned.apk"
+          done
+          rm -f out/aligned.apk
+          ls -la out
 
       - uses: actions/upload-artifact@v4
         with:
           name: palscans-apk
-          path: src/en/palscans/build/outputs/apk/debug/*.apk
+          path: out/*.apk
+          if-no-files-found: error
