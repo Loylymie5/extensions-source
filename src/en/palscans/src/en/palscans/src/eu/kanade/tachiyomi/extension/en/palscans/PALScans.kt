@@ -1,20 +1,22 @@
 package eu.kanade.tachiyomi.extension.en.palscans
 
-import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.online.ParsedHttpSource
 import keiyoushi.annotation.Source
+import keiyoushi.network.Fetch
+import keiyoushi.network.get
+import keiyoushi.source.KeiSource
+import keiyoushi.source.SMangaUpdate
 import keiyoushi.utils.asJsoup
-import okhttp3.Headers
+import keiyoushi.utils.firstInstanceOrNull
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import okhttp3.Response
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -24,21 +26,13 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 @Source
-abstract class PALScans : ParsedHttpSource() {
+abstract class PALScans : KeiSource() {
 
-    override val supportsLatest = true
-
-    override val client: OkHttpClient = network.cloudflareClient.newBuilder()
-        .addInterceptor { chain -> maxQualityInterceptor(chain) }
-        .build()
-
-    override fun headersBuilder(): Headers.Builder = super.headersBuilder()
-        .add("Referer", "https://palscans.org/")
+    override fun OkHttpClient.Builder.configureClient(): OkHttpClient.Builder =
+        addInterceptor { chain -> maxQualityInterceptor(chain) }
 
     private val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     private val dateRegex = Regex("""\d{4}-\d{2}-\d{2}""")
-
-    // ---------- Max image quality ----------
 
     private val sizeRegex = Regex("""\.(\d+)\.webp$""")
     private val pageSizes = listOf(3200, 2400, 2048, 1600, 1440, 1280, 1080, 960, 800)
@@ -56,14 +50,18 @@ abstract class PALScans : ParsedHttpSource() {
         val kind = if (path.startsWith("/pages/")) "pages" else "covers"
 
         val known = workingVariant[kind]
-        val toTry: List<Int> = when {
+        val toTry = when {
             known == null -> listOf(0) + (if (kind == "pages") pageSizes else coverSizes).filter { it > current }
             known == -1 -> emptyList()
             else -> listOf(known)
         }
 
         for (variant in toTry) {
-            val newPath = if (variant == 0) path.replace(sizeRegex, ".webp") else path.replace(sizeRegex, ".$variant.webp")
+            val newPath = if (variant == 0) {
+                path.replace(sizeRegex, ".webp")
+            } else {
+                path.replace(sizeRegex, ".$variant.webp")
+            }
             val response = try {
                 chain.proceed(request.newBuilder().url(url.newBuilder().encodedPath(newPath).build()).build())
             } catch (e: IOException) {
@@ -81,8 +79,6 @@ abstract class PALScans : ParsedHttpSource() {
         if (known == null) workingVariant[kind] = -1
         return chain.proceed(request)
     }
-
-    // ---------- Filters ----------
 
     private open class Pick(name: String, labels: Array<String>, private val values: Array<String>) :
         Filter.Select<String>(name, labels) {
@@ -109,73 +105,73 @@ abstract class PALScans : ParsedHttpSource() {
 
     override fun getFilterList() = FilterList(TypeFilter(), StatusFilter(), SortFilter())
 
-    // ---------- Listings ----------
-
-    private fun browseRequest(page: Int, sort: String, type: String, status: String, query: String): Request {
-        val url = "$baseUrl/browse".toHttpUrl().newBuilder().apply {
+    private fun browseUrl(page: Int, sort: String, type: String, status: String, query: String): HttpUrl =
+        "$baseUrl/browse".toHttpUrl().newBuilder().apply {
             if (sort.isNotEmpty()) addQueryParameter("sort", sort)
             if (type.isNotEmpty()) addQueryParameter("type", type)
             if (status.isNotEmpty()) addQueryParameter("status", status)
             if (page > 1) addQueryParameter("page", page.toString())
             if (query.isNotBlank()) addQueryParameter("palsq", query)
         }.build()
-        return GET(url, headers)
+
+    override suspend fun getPopularManga(page: Int): MangasPage =
+        client.get(browseUrl(page, "popular", "", "", ""), Fetch.DOCUMENT).asJsoup()
+            .let { parseList(it, page) }
+
+    override suspend fun getLatestUpdates(page: Int): MangasPage =
+        client.get(browseUrl(page, "", "", "", ""), Fetch.DOCUMENT).asJsoup()
+            .let { parseList(it, page) }
+
+    override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
+        val type = filters.firstInstanceOrNull<TypeFilter>()?.value.orEmpty()
+        val status = filters.firstInstanceOrNull<StatusFilter>()?.value.orEmpty()
+        val sort = filters.firstInstanceOrNull<SortFilter>()?.value.orEmpty()
+        return client.get(browseUrl(page, sort, type, status, query), Fetch.DOCUMENT).asJsoup()
+            .let { parseList(it, page, query) }
     }
 
-    override fun popularMangaRequest(page: Int) = browseRequest(page, "popular", "", "", "")
-    override fun latestUpdatesRequest(page: Int) = browseRequest(page, "", "", "", "")
+    private fun mangaSelector() = """a[href^="/series/"]:not([href*="/chapter-"]):has(img)"""
 
-    override fun searchMangaRequest(page: Int, query: String, filters: FilterList): Request {
-        val type = filters.filterIsInstance<TypeFilter>().firstOrNull()?.value.orEmpty()
-        val status = filters.filterIsInstance<StatusFilter>().firstOrNull()?.value.orEmpty()
-        val sort = filters.filterIsInstance<SortFilter>().firstOrNull()?.value.orEmpty()
-        return browseRequest(page, sort, type, status, query)
-    }
-
-    override fun popularMangaSelector() = """a[href^="/series/"]:not([href*="/chapter-"]):has(img)"""
-    override fun latestUpdatesSelector() = popularMangaSelector()
-    override fun searchMangaSelector() = popularMangaSelector()
-
-    override fun popularMangaFromElement(element: Element): SManga = SManga.create().apply {
+    private fun mangaFromElement(element: Element): SManga = SManga.create().apply {
         setUrlWithoutDomain(element.absUrl("href"))
         val img = element.selectFirst("img")
-        title = img?.attr("alt")?.removeSuffix(" cover")?.trim()?.takeIf { it.isNotBlank() }
-            ?: element.text()
-        thumbnail_url = img?.absUrl("src")
+        title = img?.attr("alt")?.removeSuffix(" cover")?.takeIf { it.isNotBlank() }
+            ?: element.text().takeIf { it.isNotBlank() }
+            ?: error("PALScans manga title was missing")
+        thumbnail_url = img?.absUrl("src")?.takeIf { it.isNotBlank() }
     }
 
-    override fun latestUpdatesFromElement(element: Element) = popularMangaFromElement(element)
-    override fun searchMangaFromElement(element: Element) = popularMangaFromElement(element)
-
-    override fun popularMangaNextPageSelector(): String? = null
-    override fun latestUpdatesNextPageSelector(): String? = null
-    override fun searchMangaNextPageSelector(): String? = null
-
-    private fun parseList(response: Response, query: String? = null): MangasPage {
-        val document = response.asJsoup()
-        var mangas = document.select(popularMangaSelector())
-            .map(::popularMangaFromElement)
+    private fun parseList(document: Document, page: Int, query: String? = null): MangasPage {
+        var mangas = document.select(mangaSelector())
+            .map(::mangaFromElement)
             .distinctBy { it.url }
         if (!query.isNullOrBlank()) {
             val words = query.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
-            mangas = mangas.filter { m -> words.all { m.title.lowercase().contains(it) } }
+            mangas = mangas.filter { manga -> words.all { manga.title.lowercase().contains(it) } }
         }
-        val current = response.request.url.queryParameter("page")?.toIntOrNull() ?: 1
         val hasNext = document.select("a[href*=page=]").any {
-            Regex("""[?&]page=(\d+)""").find(it.attr("href"))?.groupValues?.get(1)?.toIntOrNull() == current + 1
+            Regex("""[?&]page=(\d+)""").find(it.attr("href"))?.groupValues?.get(1)?.toIntOrNull() == page + 1
         }
         return MangasPage(mangas, hasNext)
     }
 
-    override fun popularMangaParse(response: Response) = parseList(response)
-    override fun latestUpdatesParse(response: Response) = parseList(response)
-    override fun searchMangaParse(response: Response) =
-        parseList(response, response.request.url.queryParameter("palsq"))
+    override suspend fun fetchMangaUpdate(
+        manga: SManga,
+        chapters: List<SChapter>,
+        fetchDetails: Boolean,
+        fetchChapters: Boolean,
+    ): SMangaUpdate {
+        val document = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
+        return SMangaUpdate(
+            manga = mangaDetailsParse(document),
+            chapters = chapterListParse(document),
+        )
+    }
 
-    // ---------- Details ----------
+    override fun getMangaUrl(manga: SManga): String = "$baseUrl\${manga.url}"
 
-    override fun mangaDetailsParse(document: Document): SManga = SManga.create().apply {
-        val h1 = document.selectFirst("h1")!!
+    private fun mangaDetailsParse(document: Document): SManga = SManga.create().apply {
+        val h1 = document.selectFirst("h1") ?: error("PALScans manga title was missing")
         title = h1.text()
         thumbnail_url = document.selectFirst("""img[alt$=" cover"]""")?.absUrl("src")
 
@@ -186,10 +182,10 @@ abstract class PALScans : ParsedHttpSource() {
         val start = body.indexOf(title).coerceAtLeast(0)
         val window = body.substring(start, minOf(body.length, start + 250))
         status = when {
-            window.contains("Ongoing", true) -> SManga.ONGOING
-            window.contains("Completed", true) -> SManga.COMPLETED
-            window.contains("Hiatus", true) -> SManga.ON_HIATUS
-            window.contains("Cancelled", true) || window.contains("Dropped", true) -> SManga.CANCELLED
+            window.contains("ongoing", true) -> SManga.ONGOING
+            window.contains("completed", true) -> SManga.COMPLETED
+            window.contains("hiatus", true) -> SManga.ON_HIATUS
+            window.contains("cancelled", true) || window.contains("dropped", true) -> SManga.CANCELLED
             else -> SManga.UNKNOWN
         }
 
@@ -201,24 +197,18 @@ abstract class PALScans : ParsedHttpSource() {
         artist = field("Artist")
 
         genre = document.select("""a[href^="/genres/"], a[href*="genre="]""")
-            .map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
+            .map { it.text() }.filter { it.isNotBlank() }.distinct()
             .joinToString().takeIf { it.isNotBlank() }
     }
 
-    // ---------- Chapters ----------
-
-    override fun chapterListSelector() = """a[href^="/series/"][href*="/chapter-"]"""
-
-    override fun chapterListParse(response: Response): List<SChapter> {
-        val document = response.asJsoup()
-        return document.select(chapterListSelector())
+    private fun chapterListParse(document: Document): List<SChapter> =
+        document.select("""a[href^="/series/"][href*="/chapter-"]""")
             .filter { dateRegex.containsMatchIn(it.text()) }
             .filter { !it.text().contains(Regex("Premium|Locked|Coins", RegexOption.IGNORE_CASE)) }
             .distinctBy { it.attr("href") }
             .map(::chapterFromElement)
-    }
 
-    override fun chapterFromElement(element: Element): SChapter = SChapter.create().apply {
+    private fun chapterFromElement(element: Element): SChapter = SChapter.create().apply {
         setUrlWithoutDomain(element.absUrl("href"))
         val number = url.substringAfterLast("chapter-")
         name = "Chapter $number"
@@ -233,14 +223,13 @@ abstract class PALScans : ParsedHttpSource() {
         chapter_number = number.toFloatOrNull() ?: -1f
     }
 
-    // ---------- Pages ----------
-
-    override fun pageListParse(document: Document): List<Page> =
-        document.select("""img[src*="img.palscans.org/pages/"], img[data-src*="img.palscans.org/pages/"]""")
+    override suspend fun getPageList(chapter: SChapter): List<Page> =
+        client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
+            .select("""img[src*="img.palscans.org/pages/"], img[data-src*="img.palscans.org/pages/"]""")
             .map { img -> img.absUrl("data-src").ifEmpty { img.absUrl("src") } }
+            .filter { it.isNotBlank() }
             .distinct()
-            .mapIndexed { i, src -> Page(i, imageUrl = src) }
+            .mapIndexed { index, url -> Page(index, imageUrl = url) }
 
-    override fun imageUrlParse(document: Document): String =
-        throw UnsupportedOperationException()
+    override fun getChapterUrl(chapter: SChapter): String = "$baseUrl\${chapter.url}"
 }
