@@ -37,22 +37,22 @@ jobs:
 
       - name: Discover tasks
         run: |
-          ./gradlew projects 2>&1 | grep -i pals || echo "PROJECT NOT FOUND"
-          ./gradlew :src:en:palscans:tasks --all > tasks.txt 2>&1 || true
-          cat tasks.txt
+          ./gradlew :src:en:palscans:tasks --all --console=plain > tasks.txt 2>&1 || true
+          echo "=== HEAD ==="
+          head -40 tasks.txt
+          echo "=== RELEVANT ==="
+          grep -iE "assemble|jar|sign|apk|bundle|extension" tasks.txt | head -60 || true
 
       - name: Build
         run: |
           for t in assembleRelease assembleDebug; do
             if grep -qE "^$t " tasks.txt; then
-              ./gradlew :src:en:palscans:$t && exit 0
+              ./gradlew :src:en:palscans:$t --console=plain
+              exit $?
             fi
           done
-          echo "No assemble task, trying packaging tasks"
-          for t in $(grep -oE "^[A-Za-z]*([Jj]ar|[Ss]ign)[A-Za-z]*" tasks.txt | sort -u); do
-            echo "Running $t"
-            ./gradlew :src:en:palscans:$t || true
-          done
+          echo "ERROR: no assemble task found in :src:en:palscans. See Discover tasks step."
+          exit 1
 
       - name: Collect output
         run: |
@@ -61,10 +61,7 @@ jobs:
             -newer tasks.txt \
             -not -path "./.git/*" -not -path "./out/*" -not -path "*/gradle/wrapper/*" \
             -print -exec cp {} out/ \;
-          echo "--- files in out ---"
           ls -la out
-          echo "--- palscans anywhere ---"
-          find . -ipath "*palscans*" \( -name "*.apk" -o -name "*.jar" \) -not -path "./.git/*" | head -20
 
       - uses: actions/upload-artifact@v4
         with:
