@@ -242,13 +242,55 @@ abstract class PALScans : KeiSource() {
         chapter_number = number.toFloatOrNull() ?: -1f
     }
 
-    override suspend fun getPageList(chapter: SChapter): List<Page> =
-        client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
-            .select("""img[src*="img.palscans.org/pages/"], img[data-src*="img.palscans.org/pages/"]""")
-            .map { img -> img.absUrl("data-src").ifEmpty { img.absUrl("src") } }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .mapIndexed { index, url -> Page(index, imageUrl = url) }
+    private val pageImageUrlRegex = Regex(
+        """(?:https?:)?//img\\.palscans\\.org/pages/[^\\s"'<>\\\\]+?\\.webp(?:\\?[^"'\\s<>\\\\]*)?""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun normalizePageImageUrl(value: String): String? {
+        val cleaned = value
+            .trim()
+            .trim('\\'', '"', '(', ')')
+            .replace("&amp;", "&")
+            .replace("\\\\/", "/")
+        val match = pageImageUrlRegex.find(cleaned)?.value ?: return null
+        return when {
+            match.startsWith("//") -> "https:$match"
+            match.startsWith("http://") || match.startsWith("https://") -> match
+            else -> "https://$match"
+        }
+    }
+
+    override suspend fun getPageList(chapter: SChapter): List<Page> {
+        val document = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
+        val imageUrls = linkedSetOf<String>()
+
+        // PALScans lazy-loads the reader. Depending on the response/cache state,
+        // later pages may be stored in data attributes or embedded page JSON,
+        // rather than in img[src]. Scan all relevant attributes and the raw HTML.
+        document.select("img, source").forEach { element ->
+            listOf(
+                "src",
+                "data-src",
+                "data-lazy-src",
+                "data-original",
+                "data-url",
+                "srcset",
+                "data-srcset",
+                "data-lazy-srcset",
+            ).forEach { attribute ->
+                pageImageUrlRegex.findAll(element.attr(attribute)).forEach { match ->
+                    normalizePageImageUrl(match.value)?.let(imageUrls::add)
+                }
+            }
+        }
+
+        pageImageUrlRegex.findAll(document.html()).forEach { match ->
+            normalizePageImageUrl(match.value)?.let(imageUrls::add)
+        }
+
+        return imageUrls.mapIndexed { index, url -> Page(index, imageUrl = url) }
+    }
 
     override fun getChapterUrl(chapter: SChapter): String = "$baseUrl${chapter.url}"
 }
